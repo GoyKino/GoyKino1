@@ -1,19 +1,13 @@
-// ===== SUPABASE ТОХИРГОО =====
-const SUPABASE_URL = 'https://mnglegavqvpysofyezwm.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1uZ2xlZ2F2cXZweXNvZnllendtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE5NzA3NjcsImV4cCI6MjA5NzU0Njc2N30.X64AGOH8i-d_CKiC3SHYaSMNdMqvgxiYzMcu-YB8iks';
+// ===== SUPABASE ТОХИРГОО (config.js-ээс авна, давхардал арилгасан) =====
+const SUPABASE_URL = CONFIG.SUPABASE_URL;
+const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 
 // Supabase client
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 
-// Cloudflare R2 тохиргоо (public bucket URL)
-const R2_PUBLIC_URL = 'https://YOUR_R2_BUCKET.r2.dev';
-
-// EmailJS тохиргоо (Gmail OTP илгээхэд)
-// EmailJS.com дээр бүртгүүлж, Gmail service нэмж Public Key авна уу
-const EMAILJS_SERVICE_ID = 'YOUR_EMAILJS_SERVICE_ID';
-const EMAILJS_TEMPLATE_ID = 'YOUR_EMAILJS_TEMPLATE_ID';
-const EMAILJS_PUBLIC_KEY = 'YOUR_EMAILJS_PUBLIC_KEY';
+// Cloudflare R2 тохиргоо (public bucket URL) — config.js-ээс авна
+const R2_PUBLIC_URL = CONFIG.R2_PUBLIC_URL;
 
 // ===== ДОТООД ӨГӨГДЛИЙН ХАДГАЛАЛТ (Supabase холбоогүй үед) =====
 let movies = JSON.parse(localStorage.getItem('nova_movies')) || [
@@ -45,6 +39,10 @@ let movies = JSON.parse(localStorage.getItem('nova_movies')) || [
 let users = [];
 
 
+// movies/requests эхэндээ localStorage-аас уншиж байгаа нь зөвхөн Supabase
+// холболт өгөгдөл ирэхээс өмнө (window.onload бүрэн дуусахаас өмнө) дэлгэц
+// хоосон харагдахаас сэргийлэх түр placeholder. loadInitialDataFromSupabase()
+// дуудагдсаны дараа эдгээр массивууд Supabase-ийн бодит өгөгдлөөр дарагдана.
 let requests = JSON.parse(localStorage.getItem('nova_requests')) || [];
 let currentUser = JSON.parse(sessionStorage.getItem('nova_current_user')) || null;
 let currentSelectedMovieId = null;
@@ -57,18 +55,16 @@ let adminSelectedSeriesId = null;
 let adminEditingMovieId = null;
 let adminActiveTab = 'moviesTab';
 
-// OTP хувьсагчид
-let otpCode = '';
-let otpTargetUser = null;
-let otpTimerInterval = null;
-
 // ===== APP ЭХЛҮҮЛЭХ =====
-window.onload = function () {
-    if (typeof emailjs !== 'undefined') {
-        emailjs.init(EMAILJS_PUBLIC_KEY);
-    }
+window.onload = async function () {
+    // Supabase Auth-ийн одоогийн session-г шалгаж currentUser-г сэргээх
+    await restoreSessionFromSupabaseAuth();
 
-    loadInitialDataFromSupabase();   // ← ШИНЭ
+    // ✅ ЗАСВАР: loadInitialDataFromSupabase дуусахыг хүлээж байж дараагийн алхамд орно
+    // (renderHomeMovies() аль хэдийн дотроо renderCarousel()-г дуудна, тэгэхээр энд
+    // өгөгдөл ирэхээс өмнө хоосон carousel render хийгддэг race condition арилна)
+    await loadInitialDataFromSupabase();
+
     checkAuthUI();
     updateRequestBadge();
     showPage('homePage');
@@ -81,13 +77,203 @@ window.onload = function () {
     document.body.appendChild(overlay);
 };
 
+// Supabase Auth event listener: имэйлийн "нууц үг сэргээх" линк дээр дарж ирэхэд
+// автоматаар PASSWORD_RECOVERY event илгээгддэг — энд алхам 3 (шинэ нууц үг) модалыг нээнэ
+supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') {
+        ['forgotStep1', 'forgotStep2'].forEach(id => {
+            let el = document.getElementById(id);
+            if (el) el.classList.add('hidden');
+        });
+        let step3 = document.getElementById('forgotStep3');
+        if (step3) step3.classList.remove('hidden');
+        openModal('forgotModal');
+        showToast('Шинэ нууц үгээ оруулна уу.');
+    }
+});
+
+// Supabase Auth session-оос currentUser-г сэргээх (хуудас дахин ачаалахад нэвтэрсэн хэвээр байх)
+async function restoreSessionFromSupabaseAuth() {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (!session || !session.user) return;
+
+    const { data: profileData, error } = await supabaseClient
+        .from('profile')
+        .select('*')
+        .eq('id', session.user.id)
+        .single();
+
+    if (!error && profileData) {
+        currentUser = profileData;
+        sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
+    }
+}
+
+// ===== CAROUSEL =====
+let carouselIndex = 0;
+let carouselAutoTimer = null;
+
+function renderCarousel() {
+    let track = document.getElementById('carouselTrack');
+    let dotsEl = document.getElementById('carouselDots');
+    if (!track || !dotsEl) return;
+
+    let featured = movies.slice(0, 6);
+    if (featured.length === 0) {
+        document.getElementById('homeCarousel').style.display = 'none';
+        return;
+    }
+    document.getElementById('homeCarousel').style.display = 'block';
+
+    track.innerHTML = featured.map((m, i) => {
+        let cover = m.cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=800';
+        let badge = m.price === 0
+            ? `<span class="carousel-badge" style="background:#10b981;">Үнэгүй</span>`
+            : `<span class="carousel-badge" style="background:var(--vip-color);color:#000;">${m.price.toLocaleString()} ₮</span>`;
+        return `
+            <div class="carousel-slide" onclick="showMovieProfile(${m.id})">
+                <img src="${cover}" alt="${m.title}" class="carousel-img">
+                <div class="carousel-overlay">
+                    <div class="carousel-content">
+                        ${badge}
+                        <h2 class="carousel-title">${m.title}</h2>
+                        <p class="carousel-desc">${(m.desc || '').substring(0, 100)}${m.desc && m.desc.length > 100 ? '...' : ''}</p>
+                        <button class="btn-main" style="margin-top:10px;" onclick="event.stopPropagation();showMovieProfile(${m.id})">
+                            <i class="fas fa-play"></i> Үзэх
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    dotsEl.innerHTML = featured.map((_, i) =>
+        `<span class="carousel-dot ${i === 0 ? 'active' : ''}" onclick="carouselGoTo(${i})"></span>`
+    ).join('');
+
+    carouselIndex = 0;
+    updateCarouselPosition();
+    startCarouselAuto(featured.length);
+}
+
+function updateCarouselPosition() {
+    let track = document.getElementById('carouselTrack');
+    if (track) track.style.transform = `translateX(-${carouselIndex * 100}%)`;
+    document.querySelectorAll('.carousel-dot').forEach((d, i) => {
+        d.classList.toggle('active', i === carouselIndex);
+    });
+}
+
+function carouselMove(dir) {
+    let slides = document.querySelectorAll('.carousel-slide');
+    if (!slides.length) return;
+    carouselIndex = (carouselIndex + dir + slides.length) % slides.length;
+    updateCarouselPosition();
+}
+
+function carouselGoTo(idx) {
+    carouselIndex = idx;
+    updateCarouselPosition();
+}
+
+function startCarouselAuto(len) {
+    if (carouselAutoTimer) clearInterval(carouselAutoTimer);
+    carouselAutoTimer = setInterval(() => {
+        carouselIndex = (carouselIndex + 1) % len;
+        updateCarouselPosition();
+    }, 4500);
+}
+
+// ===== САНАЛ БОЛГОХ КИНО (Movie profile хажуу) =====
+function renderRecommendedMovies(currentId) {
+    let container = document.getElementById('recommendedMoviesList');
+    if (!container) return;
+    let recs = movies.filter(m => m.id !== currentId).slice(0, 8);
+    if (recs.length === 0) {
+        container.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Санал болгох кино байхгүй.</p>';
+        return;
+    }
+    container.innerHTML = recs.map(m => {
+        let cover = m.cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=200';
+        let price = m.price === 0 ? '<span style="color:#10b981;font-size:11px;">Үнэгүй</span>' : `<span style="color:var(--vip-color);font-size:11px;">${m.price.toLocaleString()} ₮</span>`;
+        return `
+            <div class="rec-movie-item" onclick="showMovieProfile(${m.id})">
+                <img src="${cover}" alt="${m.title}" class="rec-movie-thumb">
+                <div class="rec-movie-info">
+                    <div class="rec-movie-title">${m.title}</div>
+                    <div>${price}</div>
+                    <div style="font-size:10px;color:var(--text-muted);">${m.category === 'drama' ? 'Цуврал' : 'Вэбтун'}</div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// ===== МОДЕРАТОР ТАБ =====
+function switchModTab(tabId) {
+    document.querySelectorAll('#modPage .admin-tab-content').forEach(c => c.classList.add('hidden'));
+    document.querySelectorAll('#modPage .admin-tabs-nav button').forEach(b => b.classList.remove('active'));
+    let tab = document.getElementById(tabId);
+    if (tab) tab.classList.remove('hidden');
+    let btnMap = { modAddMovieTab: 'btn-mod-tab-add', modAddEpTab: 'btn-mod-tab-ep' };
+    let btn = document.getElementById(btnMap[tabId]);
+    if (btn) btn.classList.add('active');
+
+    if (tabId === 'modAddEpTab') populateModEpMovieSelect();
+}
+
+function populateModEpMovieSelect() {
+    let sel = document.getElementById('modEpMovieSelect');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">-- Кино сонгох --</option>' +
+        movies.map(m => `<option value="${m.id}">${m.title} (${m.code})</option>`).join('');
+}
+
+async function submitModEpisodeRequest() {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'moderator')) {
+        return showToast('Зөвхөн модератор эсвэл админ хүсэлт гаргах боломжтой!', 'error');
+    }
+    let movieId = parseInt(document.getElementById('modEpMovieSelect').value);
+    let epNum = parseInt(document.getElementById('modEpNumber').value);
+    let epTitle = document.getElementById('modEpTitle').value.trim();
+    let videoUrl = document.getElementById('modEpVideoUrl').value.trim();
+
+    if (!movieId) return showToast('Кино сонгоно уу!', 'error');
+    if (!epNum) return showToast('Ангийн дугаар оруулна уу!', 'error');
+    if (!videoUrl) return showToast('Видео URL оруулна уу!', 'error');
+
+    let m = movies.find(mv => mv.id === movieId);
+    if (!m) return;
+
+    let newReq = {
+        type: 'EPISODE_ADD',
+        movieId, movieTitle: m.title, movieCode: m.code,
+        epNum, epTitle: epTitle || `${epNum}-р анги`, videoUrl,
+        senderName: currentUser.name, senderId: currentUser.id,
+        status: 'pending', createdAt: new Date().toISOString()
+    };
+    const { data: inserted, error } = await supabaseClient.from('requests').insert(newReq).select().single();
+    if (error) { console.error('Supabase ep request алдаа:', error); showToast('Хүсэлт илгээхэд алдаа гарлаа!', 'error'); return; }
+    requests.push(inserted);
+    saveData();
+    updateRequestBadge();
+
+    document.getElementById('modEpNumber').value = '';
+    document.getElementById('modEpTitle').value = '';
+    document.getElementById('modEpVideoUrl').value = '';
+
+    showToast('Анги нэмэх хүсэлт амжилттай илгээгдлээ!');
+}
+
 function saveData() {
     if (currentUser) {
         let idx = users.findIndex(u => u.id === currentUser.id);
         if (idx !== -1) users[idx] = currentUser;
     }
+    // ✅ ЗАСВАР: 'nova_users' localStorage бичлэгийг хассан — users массив хэзээ ч
+    // localStorage-аас уншигддаггүй (зөвхөн Supabase-аас ирдэг), тэгэхээр хадгалах
+    // шаардлагагүй байсан хуучин dead code байсан.
     localStorage.setItem('nova_movies', JSON.stringify(movies));
-    localStorage.setItem('nova_users', JSON.stringify(users));
     localStorage.setItem('nova_requests', JSON.stringify(requests));
     if (currentUser) sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
 }
@@ -189,25 +375,45 @@ function switchForm(formId) {
 }
 
 // ===== НЭВТРЭХ / ГАРАХ =====
-function loginLogic() {
+async function loginLogic() {
     let email = document.getElementById('loginEmail').value.trim();
     let pass = document.getElementById('loginPass').value;
-    let user = users.find(u => u.email === email && u.pass === pass);
 
-    if (user) {
-        currentUser = user;
-        sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
-        closeModal('loginModal');
-        checkAuthUI();
-        showPage('homePage');
-        // Нэвтрэх үед alert() биш тосогч мэдэгдэл харуулах
-        showToast(`Тавтай морил, ${currentUser.name}! 👋`);
-    } else {
+    if (!email || !pass) return showToast('Имэйл болон нууц үгээ оруулна уу!', 'error');
+
+    // ✅ ЗАСВАР: Supabase Auth ашиглан нэвтэрнэ — нууц үг hash хийгдсэн байдлаар
+    // Supabase сервер дээр шалгагдана, plaintext харьцуулга хийгдэхгүй
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+
+    if (error) {
         showToast('Имэйл эсвэл нууц үг буруу байна!', 'error');
+        return;
     }
+
+    // Нэвтэрсэн хэрэглэгчийн profile мэдээллийг авах
+    const { data: profileData, error: profileErr } = await supabaseClient
+        .from('profile')
+        .select('*')
+        .eq('id', data.user.id)
+        .single();
+
+    if (profileErr || !profileData) {
+        showToast('Хэрэглэгчийн профайл олдсонгүй!', 'error');
+        return;
+    }
+
+    currentUser = profileData;
+    let idx = users.findIndex(u => u.id === currentUser.id);
+    if (idx !== -1) users[idx] = currentUser; else users.push(currentUser);
+    sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
+
+    closeModal('loginModal');
+    checkAuthUI();
+    showPage('homePage');
+    showToast(`Тавтай морил, ${currentUser.name}! 👋`);
 }
 
-  async function registerLogic() {
+async function registerLogic() {
     let name = document.getElementById('regName').value.trim();
     let phone = document.getElementById('regPhone').value.trim();
     let email = document.getElementById('regEmail').value.trim();
@@ -215,14 +421,28 @@ function loginLogic() {
 
     if (!name || !phone || !email || !pass)
         return showToast('Бүх талбарыг бөглөнө үү!', 'error');
-    if (users.some(u => u.email === email))
-        return showToast('Энэ имэйл аль хэдийн бүртгэгдсэн байна!', 'error');
+    if (pass.length < 6)
+        return showToast('Нууц үг дор хаяж 6 тэмдэгт байх ёстой!', 'error');
+
+    // ✅ ЗАСВАР: Supabase Auth-р бүртгэл үүсгэнэ — нууц үгийг Supabase өөрөө
+    // bcrypt-р hash хийж хадгална, plaintext хэзээ ч profile хүснэгтэд хадгалагдахгүй
+    const { data, error } = await supabaseClient.auth.signUp({ email, password: pass });
+
+    if (error) {
+        if (error.message && error.message.toLowerCase().includes('already registered')) {
+            showToast('Энэ имэйл аль хэдийн бүртгэгдсэн байна!', 'error');
+        } else {
+            console.error('Supabase signUp алдаа:', error);
+            showToast('Бүртгүүлэхэд алдаа гарлаа: ' + error.message, 'error');
+        }
+        return;
+    }
 
     let newUser = {
+        id: data.user.id, // Auth-ийн UID-тай адил байх ёстой (profile.id = auth.users.id)
         name,
         phone,
         email,
-        pass,
         role: 'user',
         vipExpires: null,
         rentedMovies: [],
@@ -230,19 +450,16 @@ function loginLogic() {
         avatar: 'https://cdn-icons-png.flaticon.com/512/3135/3135715.png'
     };
 
-    // Локал массив + localStorage
+    const { error: profileErr } = await supabaseClient.from('profile').insert(newUser);
+    if (profileErr) {
+        console.error('Supabase profile insert алдаа:', profileErr);
+        showToast('Профайл хадгалахад алдаа гарлаа!', 'error');
+        return;
+    }
+
     users.push(newUser);
     currentUser = newUser;
-    saveData();
-
-    // === ЭНЭ ХЭСЭГ НЬ SUPABASE РУУ ХАДГАЛАХ ===
-   const { error } = await supabaseClient.from('profile').insert(newUser);
-    if (error) {
-        console.error('Supabase profile insert алдаа:', error);
-        // хүсвэл алдаа гарвал toast харуулж болно
-        // showToast('Сервер талд бүртгэл хадгалахад алдаа гарлаа', 'error');
-    }
-    // ==========================================
+    sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
 
     closeModal('loginModal');
     checkAuthUI();
@@ -250,7 +467,8 @@ function loginLogic() {
     showToast('Бүртгэл амжилттай үүслээ! 🎉');
 }
 
-function logout() {
+async function logout() {
+    await supabaseClient.auth.signOut();
     currentUser = null;
     sessionStorage.removeItem('nova_current_user');
     checkAuthUI();
@@ -288,13 +506,19 @@ function createMovieCard(m) {
         ? `<div class="badge-vip-card">${m.price.toLocaleString()} ₮</div>`
         : `<div class="badge-vip-card" style="background:#10b981;">Үнэгүй</div>`;
     let cover = m.cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=400';
+    let epCount = (m.episodes && m.episodes.length > 0)
+        ? `<span style="font-size:11px;color:var(--text-muted);margin-left:5px;"><i class="fas fa-film" style="font-size:10px;"></i> ${m.episodes.length} анги</span>`
+        : '';
     return `
         <div class="movie-card" onclick="showMovieProfile(${m.id})">
             ${badge}
             <img class="card-cover" src="${cover}" alt="${m.title}" loading="lazy">
             <div class="card-info">
                 <div class="card-title">${m.title}</div>
-                <span class="badge">${m.category === 'drama' ? 'Цуврал' : 'Вэбтун'}</span>
+                <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:4px;">
+                    <span class="badge">${m.category === 'drama' ? 'Цуврал' : 'Вэбтун'}</span>
+                    ${epCount}
+                </div>
             </div>
         </div>
     `;
@@ -303,8 +527,24 @@ function createMovieCard(m) {
 function renderHomeMovies() {
     let trendingGrid = document.getElementById('grid-trending');
     let newGrid = document.getElementById('grid-new');
-    if (trendingGrid) trendingGrid.innerHTML = movies.filter(m => m.isTrending).map(createMovieCard).join('') || '<p style="color:var(--text-muted);">Трэнд контент байхгүй байна.</p>';
-    if (newGrid) newGrid.innerHTML = movies.filter(m => m.isNew).map(createMovieCard).join('') || '<p style="color:var(--text-muted);">Шинэ контент байхгүй байна.</p>';
+
+    // Trend: views-аар эрэмбэлж бүх кино
+    if (trendingGrid) {
+        let trending = [...movies].sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 10);
+        trendingGrid.innerHTML = trending.length > 0
+            ? trending.map(createMovieCard).join('')
+            : '<p style="color:var(--text-muted);">Трэнд контент байхгүй байна.</p>';
+    }
+
+    // Шинэ: id-аар (сүүлд нэмэгдсэн) бүх кино
+    if (newGrid) {
+        let newest = [...movies].sort((a, b) => (b.id || 0) - (a.id || 0)).slice(0, 10);
+        newGrid.innerHTML = newest.length > 0
+            ? newest.map(createMovieCard).join('')
+            : '<p style="color:var(--text-muted);">Шинэ контент байхгүй байна.</p>';
+    }
+
+    renderCarousel();
 }
 
 function renderAllMoviesPage() {
@@ -359,6 +599,7 @@ function showMovieProfile(id) {
     closeVideoPlayer();
     renderMovieActionButtons(m);
     showPage('movieProfilePage');
+    renderRecommendedMovies(id);
 }
 
 function isVipActive(user) {
@@ -506,15 +747,18 @@ function copyText(elementId) {
     });
 }
 
-function confirmPaymentSubmit() {
+async function confirmPaymentSubmit() {
     let newRequest = {
-        id: Date.now(), type: 'PAYMENT',
+        type: 'PAYMENT',
         paymentType: activePaymentType, code: pendingCode,
         amount: pendingAmount, userId: currentUser.id,
+        userEmail: currentUser.email,
         userName: currentUser.name, userPhone: currentUser.phone,
         status: 'pending', createdAt: new Date().toISOString()
     };
-    requests.push(newRequest);
+    const { data: inserted, error } = await supabaseClient.from('requests').insert(newRequest).select().single();
+    if (error) { console.error('Supabase request insert алдаа:', error); showToast('Хүсэлт илгээхэд алдаа гарлаа!', 'error'); return; }
+    requests.push(inserted);
     saveData();
     closeModal('paymentModal');
     updateRequestBadge();
@@ -573,14 +817,36 @@ function previewUserAvatarFile(event) {
     }
 }
 
-function saveUserProfileChanges() {
+async function saveUserProfileChanges() {
     let newName = document.getElementById('editProfileName').value.trim();
     let newPhone = document.getElementById('editProfilePhone').value.trim();
     if (!newName || !newPhone) return showToast('Талбаруудыг бүрэн бөглөнө үү!', 'error');
+
+    let updatedFields = { name: newName, phone: newPhone };
+    if (tempSelectedAvatarUrl) updatedFields.avatar = tempSelectedAvatarUrl;
+
+    // ✅ ЗАСВАР: localStorage-д хадгалаад зогсохгүй Supabase-д бодитоор update хийнэ
+    // (өмнө нь зөвхөн currentUser объект болон localStorage-д л хадгалагдаж,
+    // Supabase-д очдоггүй байсан тул хуудас дахин ачаалахад/өөр төхөөрөмжөөс орвол алга болдог байсан)
+    const { error } = await supabaseClient
+        .from('profile')
+        .update(updatedFields)
+        .eq('id', currentUser.id);
+
+    if (error) {
+        console.error('Профайл шинэчлэх алдаа:', error);
+        showToast('Профайл хадгалахад алдаа гарлаа!', 'error');
+        return;
+    }
+
     currentUser.name = newName;
     currentUser.phone = newPhone;
     if (tempSelectedAvatarUrl) currentUser.avatar = tempSelectedAvatarUrl;
-    saveData();
+
+    let idx = users.findIndex(u => u.id === currentUser.id);
+    if (idx !== -1) users[idx] = currentUser;
+    sessionStorage.setItem('nova_current_user', JSON.stringify(currentUser));
+
     closeModal('profileEditModal');
     checkAuthUI();
     renderUserProfile();
@@ -602,7 +868,7 @@ function togglePasswordVisibility(inputId, iconId) {
     }
 }
 
-// ===== НУУЦ ҮГ СЭРГЭЭХ - Gmail OTP системтэй =====
+// ===== НУУЦ ҮГ СЭРГЭЭХ - Supabase Auth имэйл линк системтэй =====
 function openForgotModal() {
     closeModal('loginModal');
 
@@ -616,129 +882,61 @@ function openForgotModal() {
 
     // Form цэвэрлэх
     let emailEl = document.getElementById('forgotEmail');
-    let phoneEl = document.getElementById('forgotPhone');
     if (emailEl) emailEl.value = '';
-    if (phoneEl) phoneEl.value = '';
 
     openModal('forgotModal');
 }
 
-function generateOTP() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
-function recoverPasswordLogic() {
+// ✅ ЗАСВАР: EmailJS/OTP-ийн оронд Supabase Auth-ийн өөрийн "нууц үг сэргээх" имэйл
+// системийг ашиглана. Supabase сервер дээрээсээ имэйл илгээж, линк дээр дарахад
+// хэрэглэгчийг түр session-той болгоно (PASSWORD_RECOVERY event, window.onload-д бариад байгаа).
+async function recoverPasswordLogic() {
     let email = document.getElementById('forgotEmail').value.trim();
-    let phone = document.getElementById('forgotPhone').value.trim();
-    let user = users.find(u => u.email === email && u.phone === phone);
+    if (!email) return showToast('Имэйл хаягаа оруулна уу!', 'error');
 
-    if (!user) {
-        showToast('Утасны дугаар эсвэл имэйл тохирохгүй байна!', 'error');
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin + window.location.pathname
+    });
+
+    if (error) {
+        console.error('Нууц үг сэргээх линк илгээх алдаа:', error);
+        showToast('Линк илгээхэд алдаа гарлаа!', 'error');
         return;
     }
 
-    otpTargetUser = user;
-    otpCode = generateOTP();
-
-    // EmailJS ашиглан Gmail рүү OTP илгээх
-    sendOtpEmail(email, user.name, otpCode);
-
-    // OTP алхам 2 руу шилжих
     document.getElementById('forgotStep1').classList.add('hidden');
     document.getElementById('forgotStep2').classList.remove('hidden');
-
-    let otpEmailEl = document.getElementById('otpTargetEmail');
+    let otpEmailEl = document.getElementById('recoveryTargetEmail');
     if (otpEmailEl) otpEmailEl.innerText = email;
 
-    startOtpTimer();
-    showToast('OTP код таны Gmail руу илгээгдлээ!');
+    showToast('Нууц үг сэргээх линк имэйл рүү илгээгдлээ!');
 }
 
-function sendOtpEmail(email, name, code) {
-    // EmailJS ашиглан имэйл илгээх
-    if (typeof emailjs !== 'undefined' && EMAILJS_SERVICE_ID !== 'YOUR_EMAILJS_SERVICE_ID') {
-        emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
-            to_email: email,
-            to_name: name,
-            otp_code: code,
-            platform_name: 'NovaManwa'
-        }).then(() => {
-            console.log('OTP имэйл амжилттай илгээгдлээ');
-        }).catch(err => {
-            console.error('Имэйл илгээгдсэнгүй:', err);
-            // Dev горимд консол дээр харуулах
-            console.log(`[DEV MODE] OTP код: ${code}`);
-            showToast(`[Тест] OTP: ${code} (EmailJS тохируулаагүй)`, 'error');
-        });
-    } else {
-        // EmailJS тохируулаагүй үед консолд харуулах (тест горим)
-        console.log(`[DEV MODE] OTP код: ${code} → ${email} рүү илгээх байсан`);
-        showToast(`[Тест горим] OTP: ${code}`, 'error');
-    }
-}
-
-function startOtpTimer() {
-    if (otpTimerInterval) clearInterval(otpTimerInterval);
-    let timeLeft = 60;
-    let timerEl = document.getElementById('otpTimer');
-    let countdownEl = document.getElementById('otpCountdown');
-    let resendBtn = document.getElementById('otpResendBtn');
-
-    if (resendBtn) resendBtn.style.display = 'none';
-    if (countdownEl) countdownEl.style.display = 'inline';
-
-    otpTimerInterval = setInterval(() => {
-        timeLeft--;
-        if (timerEl) timerEl.innerText = timeLeft;
-        if (timeLeft <= 0) {
-            clearInterval(otpTimerInterval);
-            if (countdownEl) countdownEl.style.display = 'none';
-            if (resendBtn) resendBtn.style.display = 'inline';
-        }
-    }, 1000);
-}
-
-function resendOtp() {
-    if (!otpTargetUser) return;
-    otpCode = generateOTP();
-    sendOtpEmail(otpTargetUser.email, otpTargetUser.name, otpCode);
-    startOtpTimer();
-    showToast('OTP код дахин илгээгдлээ!');
-}
-
-function verifyOtpLogic() {
-    let inputCode = document.getElementById('otpInput').value.trim();
-    if (inputCode === otpCode) {
-        document.getElementById('targetUserId').value = otpTargetUser.id;
-        document.getElementById('forgotStep2').classList.add('hidden');
-        document.getElementById('forgotStep3').classList.remove('hidden');
-        if (otpTimerInterval) clearInterval(otpTimerInterval);
-        showToast('OTP баталгаажлаа! ✅');
-    } else {
-        showToast('OTP код буруу байна! Дахин оролдоно уу.', 'error');
-        document.getElementById('otpInput').value = '';
-    }
-}
-
-function resetPasswordLogic() {
-    let userId = document.getElementById('targetUserId').value;
+// Хэрэглэгч имэйл доторх линк дээр дарж буцаж ирэхэд (PASSWORD_RECOVERY session-той үед)
+// энэ функц дуудагдана. Supabase Auth session дотроос шууд шинэ нууц үг тохируулна.
+async function resetPasswordLogic() {
     let newPass = document.getElementById('newPassInput').value;
-    if (!newPass || newPass.length < 4) return showToast('Нууц үг дор хаяж 4 тэмдэгт байх ёстой!', 'error');
+    if (!newPass || newPass.length < 6) return showToast('Нууц үг дор хаяж 6 тэмдэгт байх ёстой!', 'error');
 
-    let user = users.find(u => u.id == userId);
-    if (user) {
-        user.pass = newPass;
-        saveData();
-        showToast('Нууц үг амжилттай солигдлоо! Шинэ нууц үгээрээ нэвтэрнэ үү.');
-        closeModal('forgotModal');
-        setTimeout(() => openModal('loginModal'), 500);
-        otpCode = '';
-        otpTargetUser = null;
+    const { error } = await supabaseClient.auth.updateUser({ password: newPass });
+
+    if (error) {
+        console.error('Нууц үг солих алдаа:', error);
+        showToast('Нууц үг солиход алдаа гарлаа!', 'error');
+        return;
     }
+
+    showToast('Нууц үг амжилттай солигдлоо! Шинэ нууц үгээрээ нэвтэрнэ үү.');
+    closeModal('forgotModal');
+    await supabaseClient.auth.signOut();
+    currentUser = null;
+    sessionStorage.removeItem('nova_current_user');
+    checkAuthUI();
+    setTimeout(() => openModal('loginModal'), 500);
 }
 
 // ===== МОДЕРАТОР =====
-function submitModRequest() {
+async function submitModRequest() {
     if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'moderator')) {
         return showToast('Зөвхөн админ эсвэл модератор хүсэлт гаргах боломжтой!', 'error');
     }
@@ -751,11 +949,14 @@ function submitModRequest() {
 
     if (!title || !code) return showToast('Нэр болон код заавал хэрэгтэй!', 'error');
 
-    requests.push({
-        id: Date.now(), type: 'MOVIE_ADD', title, desc, price, code,
+    let newReq = {
+        type: 'MOVIE_ADD', title, desc, price, code,
         category, status, senderName: currentUser.name, senderId: currentUser.id,
         createdAt: new Date().toISOString()
-    });
+    };
+    const { data: inserted, error } = await supabaseClient.from('requests').insert(newReq).select().single();
+    if (error) { console.error('Supabase mod request алдаа:', error); showToast('Хүсэлт илгээхэд алдаа гарлаа!', 'error'); return; }
+    requests.push(inserted);
     saveData();
     updateRequestBadge();
     document.getElementById('modReqTitle').value = '';
@@ -825,13 +1026,40 @@ function toggleCoverUrlInput() {
     }
 }
 
-// Видео файл сонгох
-function handleVideoFileSelect(event) {
+// Видео файл сонгох → шууд серверийн /api/upload-video endpoint-р дамжуулан R2 руу upload хийнэ
+let isVideoUploading = false;
+async function handleVideoFileSelect(event) {
     let file = event.target.files[0];
-    if (file) {
-        tempSelectedVideoFile = URL.createObjectURL(file);
-        let statusText = document.getElementById('admVideoStatusText');
-        if (statusText) statusText.innerText = `✅ Сонгогдсон: ${file.name}`;
+    if (!file) return;
+
+    let statusText = document.getElementById('admVideoStatusText');
+    isVideoUploading = true;
+    tempSelectedVideoFile = '';
+    if (statusText) statusText.innerText = `⏳ "${file.name}" R2 руу хадгалж байна...`;
+
+    try {
+        let formData = new FormData();
+        formData.append('video', file);
+
+        let res = await fetch('/api/upload-video', {
+            method: 'POST',
+            body: formData
+        });
+        let result = await res.json();
+
+        if (!res.ok || !result.url) {
+            throw new Error(result.error || 'Upload амжилтгүй боллоо.');
+        }
+
+        tempSelectedVideoFile = result.url;
+        if (statusText) statusText.innerText = `✅ R2-д хадгалагдлаа: ${file.name}`;
+        showToast('Видео амжилттай R2 руу хадгалагдлаа!');
+    } catch (err) {
+        console.error('Видео upload алдаа:', err);
+        if (statusText) statusText.innerText = '❌ Upload амжилтгүй боллоо. Дахин оролдоно уу.';
+        showToast('Видео upload хийхэд алдаа гарлаа!', 'error');
+    } finally {
+        isVideoUploading = false;
     }
 }
 
@@ -863,8 +1091,9 @@ function handleEpThumbSelect(event) {
     }
 }
 
-function adminAddEpisodeToMovie() {
+async function adminAddEpisodeToMovie() {
     if (!adminSelectedSeriesId) return showToast('Эхлээд жагсаалтаас кино сонгоно уу!', 'error');
+    if (isVideoUploading) return showToast('Видео хадгалж дуусахыг хүлээнэ үү...', 'error');
     let num = parseInt(document.getElementById('admNewEpNumber').value);
     let epTitle = document.getElementById('admNewEpTitle')?.value.trim() || `${num}-р анги`;
 
@@ -877,6 +1106,8 @@ function adminAddEpisodeToMovie() {
 
     m.episodes.push({ num, title: epTitle, file: tempSelectedVideoFile, thumb: tempSelectedEpThumb });
     m.episodes.sort((a, b) => a.num - b.num);
+    const { error: epErr } = await supabaseClient.from('movies').update({ episodes: m.episodes }).eq('id', adminSelectedSeriesId);
+    if (epErr) console.error('Supabase episode update алдаа:', epErr);
     saveData();
 
     document.getElementById('admNewEpNumber').value = '';
@@ -889,10 +1120,11 @@ function adminAddEpisodeToMovie() {
     tempSelectedEpThumb = '';
 
     renderAdminMovieList();
+    renderHomeMovies();
     showToast(`${m.title} кинонд Анги ${num} нэмэгдлээ!`);
 }
 
-function adminSaveMovie() {
+async function adminSaveMovie() {
     let title = document.getElementById('admTitle').value.trim();
     let desc = document.getElementById('admDesc').value.trim();
     let price = parseInt(document.getElementById('admPrice').value) || 0;
@@ -911,18 +1143,28 @@ function adminSaveMovie() {
             m.title = title; m.desc = desc; m.price = price;
             m.code = code; m.category = category; m.status = status;
             if (cover) m.cover = cover;
-            showToast('Киноны мэдээлэл амжилттай шинэчлэгдлээ!');
+            // Supabase update
+            const { error } = await supabaseClient.from('movies').update({ title, desc, price, code, category, status, cover: m.cover }).eq('id', adminEditingMovieId);
+            if (error) console.error('Supabase movie update алдаа:', error);
+            else showToast('Киноны мэдээлэл амжилттай шинэчлэгдлээ!');
         }
         adminEditingMovieId = null;
         let btn = document.getElementById('btnAdminMovieSubmit');
         if (btn) { btn.innerText = 'Шууд нийтлэх'; btn.style.background = '#10b981'; }
     } else {
         let newMovie = {
-            id: Date.now(), title, desc, price, code, category, status,
+            title, desc, price, code, category, status,
             cover: cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=400',
             views: 0, episodes: [], isTrending: false, isNew: true
         };
-        movies.push(newMovie);
+        // Supabase insert
+        const { data: inserted, error } = await supabaseClient.from('movies').insert(newMovie).select().single();
+        if (error) {
+            console.error('Supabase movie insert алдаа:', error);
+            showToast('Кино хадгалахад алдаа гарлаа!', 'error');
+            return;
+        }
+        movies.unshift(inserted);
         showToast('Шинэ кино амжилттай нэмэгдлээ!');
     }
 
@@ -982,26 +1224,47 @@ function renderAdminMovieList() {
         container.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:10px;">Кино байхгүй байна.</p>';
         return;
     }
-    container.innerHTML = movies.map(m => `
-        <div style="margin-bottom:8px;background:var(--bg-dark);padding:10px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;border:1px solid var(--border-color);">
-            <div style="display:flex;align-items:center;gap:10px;">
-                ${m.cover ? `<img src="${m.cover}" style="width:40px;height:55px;object-fit:cover;border-radius:4px;">` : '<div style="width:40px;height:55px;background:#334155;border-radius:4px;"></div>'}
-                <div>
-                    <strong style="font-size:13px;">${m.title}</strong>
-                    <div style="font-size:11px;color:var(--text-muted);">${m.code} · ${m.episodes ? m.episodes.length : 0} анги · ${m.price === 0 ? 'Үнэгүй' : m.price.toLocaleString() + ' ₮'}</div>
+    container.innerHTML = movies.map(m => {
+        let epList = (m.episodes && m.episodes.length > 0)
+            ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #334155;">
+                <div style="font-size:11px;color:var(--text-muted);margin-bottom:5px;">Ангиуд:</div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                    ${m.episodes.map(ep => `
+                        <div style="display:flex;align-items:center;gap:3px;background:#1e3a8a;padding:3px 6px;border-radius:4px;">
+                            <span style="font-size:11px;color:#93c5fd;">${ep.num}-р анги</span>
+                            <button onclick="adminDeleteEpisode(${m.id},${ep.num})" title="Устгах" style="background:#ef4444;color:#fff;border:none;width:16px;height:16px;border-radius:3px;cursor:pointer;font-size:10px;line-height:1;padding:0;">×</button>
+                        </div>
+                    `).join('')}
+                </div>
+              </div>`
+            : '<div style="font-size:11px;color:var(--text-muted);margin-top:5px;">Анги байхгүй</div>';
+
+        return `
+        <div style="margin-bottom:8px;background:var(--bg-dark);padding:10px;border-radius:6px;border:1px solid var(--border-color);">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                    ${m.cover ? `<img src="${m.cover}" style="width:40px;height:55px;object-fit:cover;border-radius:4px;">` : '<div style="width:40px;height:55px;background:#334155;border-radius:4px;"></div>'}
+                    <div>
+                        <strong style="font-size:13px;">${m.title}</strong>
+                        <div style="font-size:11px;color:var(--text-muted);">${m.code} · ${m.episodes ? m.episodes.length : 0} анги · ${m.price === 0 ? 'Үнэгүй' : m.price.toLocaleString() + ' ₮'}</div>
+                    </div>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    <button onclick="adminSelectMovieForEpisodes(${m.id})" style="background:#8b5cf6;color:#fff;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;">Анги+</button>
+                    <button onclick="adminPrepareEditMovie(${m.id})" style="background:#f59e0b;color:#000;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;">Засах</button>
+                    <button onclick="adminDeleteMovie(${m.id})" style="background:#ef4444;color:#fff;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;">Устгах</button>
                 </div>
             </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                <button onclick="adminSelectMovieForEpisodes(${m.id})" style="background:#8b5cf6;color:#fff;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;">Анги+</button>
-                <button onclick="adminPrepareEditMovie(${m.id})" style="background:#f59e0b;color:#000;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;">Засах</button>
-                <button onclick="adminDeleteMovie(${m.id})" style="background:#ef4444;color:#fff;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px;">Устгах</button>
-            </div>
+            ${epList}
         </div>
-    `).join('');
+        `;
+    }).join('');
 }
 
-function adminDeleteMovie(id) {
+async function adminDeleteMovie(id) {
     if (!confirm('Та устгахдаа итгэлтэй байна уу?')) return;
+    const { error } = await supabaseClient.from('movies').delete().eq('id', id);
+    if (error) { console.error('Supabase delete алдаа:', error); showToast('Устгахад алдаа гарлаа!', 'error'); return; }
     movies = movies.filter(m => m.id !== id);
     if (adminSelectedSeriesId === id) {
         adminSelectedSeriesId = null;
@@ -1018,20 +1281,23 @@ function adminDeleteMovie(id) {
 function renderAdminUsersTable() {
     let tbody = document.getElementById('adminUsersTableBody');
     if (!tbody) return;
-    tbody.innerHTML = users.map(u => {
+    tbody.innerHTML = users.map((u, idx) => {
         let vipText = u.vipExpires && u.vipExpires > Date.now()
             ? `<span style="color:#10b981;">Идэвхтэй (${new Date(u.vipExpires).toLocaleDateString('mn-MN')})</span>`
             : '<span style="color:var(--text-muted);">Ердийн</span>';
 
+        // email-ийг identifier болгон ашиглана (Supabase-д найдвартай)
+        let safeEmail = encodeURIComponent(u.email);
+
         let actionButtons = u.role !== 'admin' ? `
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
                 ${u.role === 'moderator'
-                    ? `<button onclick="changeUserRole(${u.id},'user')" style="background:#d97706;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Mod цуцлах</button>`
-                    : `<button onclick="changeUserRole(${u.id},'moderator')" style="background:#3b82f6;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Mod болгох</button>`
+                    ? `<button onclick="changeUserRole('${u.email}','user')" style="background:#d97706;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Mod цуцлах</button>`
+                    : `<button onclick="changeUserRole('${u.email}','moderator')" style="background:#3b82f6;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Mod болгох</button>`
                 }
-                <input type="number" id="vipDays-${u.id}" placeholder="Хоног" style="width:60px;padding:4px;font-size:11px;background:#0f172a;border:1px solid #334155;color:#fff;border-radius:4px;">
-                <button onclick="adminGiveVipDays(${u.id})" style="background:#10b981;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">VIP өгөх</button>
-                <button onclick="adminApprovePayment(${u.id})" style="background:#8b5cf6;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Түрээс нээх</button>
+                <input type="number" id="vipDays-${idx}" placeholder="Хоног" style="width:60px;padding:4px;font-size:11px;background:#0f172a;border:1px solid #334155;color:#fff;border-radius:4px;">
+                <button onclick="adminGiveVipDays('${u.email}',${idx})" style="background:#10b981;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">VIP өгөх</button>
+                <button onclick="adminApprovePayment('${u.email}')" style="background:#8b5cf6;color:#fff;padding:4px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;">Түрээс нээх</button>
             </div>
         ` : `<span style="color:var(--vip-color);font-weight:600;">Үндсэн Админ</span>`;
 
@@ -1040,7 +1306,7 @@ function renderAdminUsersTable() {
                 <td><img src="${u.avatar || 'https://cdn-icons-png.flaticon.com/512/3135/3135715.png'}" style="width:28px;height:28px;border-radius:50%;margin-right:8px;vertical-align:middle;">${u.name}</td>
                 <td>${u.email}</td>
                 <td>${u.phone || '-'}</td>
-                <td><span class="badge" style="background:#475569;color:#fff;">${u.role.toUpperCase()}</span></td>
+                <td><span class="badge" style="background:#475569;color:#fff;">${(u.role || 'user').toUpperCase()}</span></td>
                 <td>${vipText}</td>
                 <td>${actionButtons}</td>
             </tr>
@@ -1048,50 +1314,61 @@ function renderAdminUsersTable() {
     }).join('');
 }
 
-function adminGiveVipDays(userId) {
-    let dayInput = document.getElementById(`vipDays-${userId}`);
+async function adminGiveVipDays(userEmail, idx) {
+    let dayInput = document.getElementById(`vipDays-${idx}`);
     let days = parseInt(dayInput.value);
     if (!days || days <= 0) return showToast('Зөв хоногийн тоо оруулна уу!', 'error');
-    let u = users.find(us => us.id === userId);
+    let u = users.find(us => us.email === userEmail);
     if (u) {
         let current = u.vipExpires && u.vipExpires > Date.now() ? u.vipExpires : Date.now();
         u.vipExpires = current + days * 24 * 60 * 60 * 1000;
         saveData();
+        const { error } = await supabaseClient
+            .from('profile')
+            .update({ vipExpires: u.vipExpires })
+            .eq('email', userEmail);
+        if (error) console.error('Supabase VIP update алдаа:', error);
         renderAdminUsersTable();
         dayInput.value = '';
         showToast(`${u.name} хэрэглэгчид ${days} хоногийн VIP нэмлээ!`);
     }
 }
 
-function adminApprovePayment(userId) {
-    let u = users.find(us => us.id === userId);
+async function adminApprovePayment(userEmail) {
+    let u = users.find(us => us.email === userEmail);
     if (!u) return;
-    let pendingPayments = requests.filter(r => r.userId === userId && r.type === 'PAYMENT' && r.status === 'pending');
+    let pendingPayments = requests.filter(r => r.userEmail === userEmail && r.type === 'PAYMENT' && r.status === 'pending');
     if (pendingPayments.length === 0) return showToast('Энэ хэрэглэгчид хүлээгдэж байгаа төлбөрийн хүсэлт байхгүй байна.', 'error');
 
-    pendingPayments.forEach(r => {
+    for (let r of pendingPayments) {
         if (r.paymentType === 'VIP') {
             let vipDays = r.code === 'VIP-1M' ? 30 : r.code === 'VIP-3M' ? 90 : r.code === 'VIP-YEAR' ? 365 : 3650;
             let current = u.vipExpires && u.vipExpires > Date.now() ? u.vipExpires : Date.now();
             u.vipExpires = current + vipDays * 24 * 60 * 60 * 1000;
+            await supabaseClient.from('profile').update({ vipExpires: u.vipExpires }).eq('email', userEmail);
         } else if (r.paymentType === 'RENT') {
             if (!u.rentedMovies) u.rentedMovies = [];
             if (!u.rentedMovies.includes(r.code)) u.rentedMovies.push(r.code);
+            await supabaseClient.from('profile').update({ rentedMovies: u.rentedMovies }).eq('email', userEmail);
         }
         r.status = 'approved';
-    });
+        await supabaseClient.from('requests').update({ status: 'approved' }).eq('id', r.id);
+    }
     saveData();
     renderAdminUsersTable();
     showToast(`${u.name} хэрэглэгчийн ${pendingPayments.length} хүсэлт баталгаажлаа!`);
 }
 
-function changeUserRole(userId, newRole) {
-    let u = users.find(us => us.id === userId);
+function changeUserRole(userEmail, newRole) {
+    let u = users.find(us => us.email === userEmail);
     if (u) {
         u.role = newRole;
         saveData();
+        supabaseClient.from('profile').update({ role: newRole }).eq('email', userEmail)
+            .then(({ error }) => { if (error) console.error('Supabase role update алдаа:', error); });
         renderAdminUsersTable();
-        showToast(`${u.name} хэрэглэгчийн статус өөрчлөгдлөө.`);
+        checkAuthUI();
+        showToast(`${u.name} → ${newRole === 'moderator' ? 'Модератор болголлоо ✅' : 'Энгийн хэрэглэгч болголлоо'}`);
     }
 }
 
@@ -1139,12 +1416,28 @@ function renderAdminRequests() {
                     </div>
                 </div>
             `;
+        } else if (r.type === 'EPISODE_ADD') {
+            return `
+                <div class="request-card" style="border-left:4px solid #8b5cf6;">
+                    <div class="request-header">
+                        <strong>📺 АНГИ НЭМЭХ ХҮСЭЛТ</strong>
+                        <span class="badge" style="background:#8b5cf6;color:#fff;">Анги ${r.epNum}</span>
+                    </div>
+                    <h4>${r.movieTitle} · <span style="color:var(--text-muted);font-size:13px;">${r.epTitle}</span></h4>
+                    <p style="font-size:12px;color:var(--text-muted);">Видео: <a href="${r.videoUrl}" target="_blank" style="color:var(--primary);">${r.videoUrl.substring(0, 50)}...</a></p>
+                    <p style="font-size:12px;">Илгээсэн: <strong>${r.senderName}</strong> · ${new Date(r.createdAt).toLocaleString('mn-MN')}</p>
+                    <div style="display:flex;gap:10px;margin-top:10px;">
+                        <button onclick="approveEpisodeRequest(${r.id})" style="background:#10b981;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-weight:bold;">✅ Нэмэх</button>
+                        <button onclick="rejectRequest(${r.id})" style="background:#ef4444;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;">❌ Татгалзах</button>
+                    </div>
+                </div>
+            `;
         }
         return '';
     }).join('');
 }
 
-function approveRequest(reqId) {
+async function approveRequest(reqId) {
     let r = requests.find(req => req.id === reqId);
     if (!r) return;
     let u = users.find(us => us.id === r.userId);
@@ -1153,29 +1446,35 @@ function approveRequest(reqId) {
             let days = r.code === 'VIP-1M' ? 30 : r.code === 'VIP-3M' ? 90 : r.code === 'VIP-YEAR' ? 365 : 3650;
             let current = u.vipExpires && u.vipExpires > Date.now() ? u.vipExpires : Date.now();
             u.vipExpires = current + days * 24 * 60 * 60 * 1000;
+            await supabaseClient.from('profile').update({ vipExpires: u.vipExpires }).eq('email', u.email);
         } else if (r.paymentType === 'RENT') {
             if (!u.rentedMovies) u.rentedMovies = [];
             if (!u.rentedMovies.includes(r.code)) u.rentedMovies.push(r.code);
+            await supabaseClient.from('profile').update({ rentedMovies: u.rentedMovies }).eq('email', u.email);
         }
     }
     r.status = 'approved';
+    await supabaseClient.from('requests').update({ status: 'approved' }).eq('id', reqId);
     saveData();
     renderAdminRequests();
     updateRequestBadge();
     showToast('Хүсэлт баталгаажлаа!');
 }
 
-function approveMovieRequest(reqId) {
+async function approveMovieRequest(reqId) {
     let r = requests.find(req => req.id === reqId);
     if (!r) return;
     let newMovie = {
-        id: Date.now(), title: r.title, desc: r.desc, price: r.price,
+        title: r.title, desc: r.desc, price: r.price,
         code: r.code, category: r.category, status: r.status,
         cover: r.cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=400',
         views: 0, episodes: [], isTrending: false, isNew: true
     };
-    movies.push(newMovie);
+    const { data: inserted, error } = await supabaseClient.from('movies').insert(newMovie).select().single();
+    if (error) { console.error('Supabase movie approve алдаа:', error); showToast('Кино нэмэхэд алдаа гарлаа!', 'error'); return; }
+    movies.unshift(inserted);
     r.status = 'approved';
+    await supabaseClient.from('requests').update({ status: 'approved' }).eq('id', reqId);
     saveData();
     renderAdminRequests();
     renderHomeMovies();
@@ -1183,10 +1482,42 @@ function approveMovieRequest(reqId) {
     showToast('Кино нийтлэгдлээ!');
 }
 
-function rejectRequest(reqId) {
+async function approveEpisodeRequest(reqId) {
+    let r = requests.find(req => req.id === reqId);
+    if (!r) return;
+    let m = movies.find(mv => mv.id === r.movieId);
+    if (!m) return showToast('Кино олдсонгүй!', 'error');
+    if (!m.episodes) m.episodes = [];
+    if (m.episodes.some(e => e.num === r.epNum)) return showToast('Энэ ангийн дугаар аль хэдийн байна!', 'error');
+    m.episodes.push({ num: r.epNum, title: r.epTitle, file: r.videoUrl, thumb: '' });
+    m.episodes.sort((a, b) => a.num - b.num);
+    await supabaseClient.from('movies').update({ episodes: m.episodes }).eq('id', r.movieId);
+    r.status = 'approved';
+    await supabaseClient.from('requests').update({ status: 'approved' }).eq('id', reqId);
+    saveData();
+    renderAdminRequests();
+    renderHomeMovies();
+    updateRequestBadge();
+    showToast(`${m.title} кинонд Анги ${r.epNum} нэмэгдлээ!`);
+}
+
+async function adminDeleteEpisode(movieId, epNum) {
+    if (!confirm(`Анги ${epNum}-г устгахдаа итгэлтэй байна уу?`)) return;
+    let m = movies.find(mv => mv.id === movieId);
+    if (!m) return;
+    m.episodes = m.episodes.filter(e => e.num !== epNum);
+    const { error } = await supabaseClient.from('movies').update({ episodes: m.episodes }).eq('id', movieId);
+    if (error) console.error('Supabase ep delete алдаа:', error);
+    saveData();
+    renderAdminMovieList();
+    showToast(`Анги ${epNum} устгагдлаа.`);
+}
+
+async function rejectRequest(reqId) {
     let r = requests.find(req => req.id === reqId);
     if (r) {
         r.status = 'rejected';
+        await supabaseClient.from('requests').update({ status: 'rejected' }).eq('id', reqId);
         saveData();
         renderAdminRequests();
         updateRequestBadge();
@@ -1269,9 +1600,6 @@ async function loadInitialDataFromSupabase() {
         users = usersData;
     }
 
-    // ШИНЭ: users массивыг консол дээр харж үзье
-    console.log('USERS FROM SUPABASE:', users);
-
     // requests
     const { data: reqData, error: reqErr } = await supabaseClient
         .from('requests')
@@ -1282,4 +1610,4 @@ async function loadInitialDataFromSupabase() {
 
     renderHomeMovies();
     renderAllMoviesPage();
-} 
+}

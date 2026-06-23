@@ -2,7 +2,7 @@
 <html lang="mn">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>GoyKino - Кино Платформ</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="style.css">
@@ -51,7 +51,17 @@
 
             <!-- НҮҮР ХУУДАС -->
             <section id="homePage" class="page-section">
-                <div class="search-section-box">
+
+                <!-- ====== CAROUSEL BANNER ====== -->
+                <div class="carousel-wrapper" id="homeCarousel">
+                    <div class="carousel-track" id="carouselTrack"></div>
+                    <button class="carousel-btn carousel-prev" onclick="carouselMove(-1)"><i class="fas fa-chevron-left"></i></button>
+                    <button class="carousel-btn carousel-next" onclick="carouselMove(1)"><i class="fas fa-chevron-right"></i></button>
+                    <div class="carousel-dots" id="carouselDots"></div>
+                </div>
+                <!-- ============================== -->
+
+                <div class="search-section-box" style="margin-top:25px;">
                     <div class="search-bar-inner">
                         <i class="fas fa-search search-bar-icon"></i>
                         <input type="text" id="mainMovieSearchInput" placeholder="Үзэхийг хүссэн комик, киногоо хайх..." oninput="searchMoviesHome()">
@@ -205,49 +215,125 @@
                     </div>
                 </div>
 
-                <div class="movie-profile-layout">
-                    <div class="m-profile-left" id="mProfCoverContainer"></div>
-                    <div class="m-profile-right">
-                        <span class="badge" id="mProfType">ТӨРӨЛ</span>
-                        <h1 class="movie-title-main" id="mProfTitle">Киноны нэр</h1>
-                        <p class="movie-desc-text" id="mProfDesc"></p>
-                        <div style="font-size:14px;margin-bottom:20px;display:flex;gap:15px;">
-                            <span>Статус: <strong id="mProfStatus" style="color:#10b981;"></strong></span>
-                            <span>Үзсэн тоо: <strong id="mProfViews">0</strong></span>
-                        </div>
-                        <div class="price-action-box">
-                            <div>
-                                <span style="font-size:12px;color:var(--text-muted);display:block;">Үзэх үнэ</span>
-                                <strong id="mProfPrice" style="font-size:22px;color:var(--vip-color);">0 ₮</strong>
+                <!-- КИНО + САНАЛ БОЛГОХ хажуугийн layout -->
+                <div class="movie-detail-with-sidebar">
+                    <!-- Үндсэн кино мэдээлэл -->
+                    <div class="movie-detail-main">
+                        <div class="movie-profile-layout">
+                            <div class="m-profile-left" id="mProfCoverContainer"></div>
+                            <div class="m-profile-right">
+                                <span class="badge" id="mProfType">ТӨРӨЛ</span>
+                                <h1 class="movie-title-main" id="mProfTitle">Киноны нэр</h1>
+                                <p class="movie-desc-text" id="mProfDesc"></p>
+                                <div style="font-size:14px;margin-bottom:20px;display:flex;gap:15px;">
+                                    <span>Статус: <strong id="mProfStatus" style="color:#10b981;"></strong></span>
+                                    <span>Үзсэн тоо: <strong id="mProfViews">0</strong></span>
+                                </div>
+                                <div class="price-action-box">
+                                    <div>
+                                        <span style="font-size:12px;color:var(--text-muted);display:block;">Үзэх үнэ</span>
+                                        <strong id="mProfPrice" style="font-size:22px;color:var(--vip-color);">0 ₮</strong>
+                                    </div>
+                                    <div class="action-buttons-flex" id="movieActionButtonsContainer"></div>
+                                </div>
                             </div>
-                            <div class="action-buttons-flex" id="movieActionButtonsContainer"></div>
+                        </div>
+                        <div id="episodesBlockContainer" class="profile-history-section hidden" style="margin-top:40px;border-top:1px solid var(--border-color);padding-top:20px;">
+                            <h3 class="section-title"><i class="fas fa-list-ol"></i> Бүх ангиуд</h3>
+                            <div class="episodes-grid-list" id="mProfEpisodesGrid"></div>
                         </div>
                     </div>
-                </div>
 
-                <div id="episodesBlockContainer" class="profile-history-section hidden" style="margin-top:40px;border-top:1px solid var(--border-color);padding-top:20px;">
-                    <h3 class="section-title"><i class="fas fa-list-ol"></i> Бүх ангиуд</h3>
-                    <div class="episodes-grid-list" id="mProfEpisodesGrid"></div>
+                    <!-- ХАЖУУГИЙН САНАЛ БОЛГОХ КИНО -->
+                    <aside class="recommended-sidebar">
+                        <h4 class="rec-sidebar-title"><i class="fas fa-thumbs-up" style="color:var(--primary);"></i> Санал болгох</h4>
+                        <div id="recommendedMoviesList"></div>
+                    </aside>
                 </div>
             </section>
 
             <!-- МОДЕРАТОР ПАНЕЛ -->
             <section id="modPage" class="page-section hidden">
                 <h2 class="section-title"><i class="fas fa-pen-nib"></i> Модераторын удирдлага</h2>
-                <div class="admin-grid-layout" style="grid-template-columns:1fr;">
-                    <div class="admin-card-box">
-                        <h3 style="margin-bottom:15px;">Шинэ кино / Вэбтун нэмэх хүсэлт илгээх</h3>
-                        <div class="form-group-row">
-                            <div class="form-group"><label>Бүтээлийн нэр</label><input type="text" id="modReqTitle" placeholder="Жишээ: Тэнгэрийн илд"></div>
-                            <div class="form-group"><label>Давтагдахгүй код (Англи үсгээр)</label><input type="text" id="modReqCode" placeholder="Жишээ: T-ILD"></div>
+
+                <!-- Mod tabs -->
+                <div class="admin-tabs-nav">
+                    <button id="btn-mod-tab-add" class="active" onclick="switchModTab('modAddMovieTab')">Кино нэмэх хүсэлт</button>
+                    <button id="btn-mod-tab-ep" onclick="switchModTab('modAddEpTab')">Анги нэмэх хүсэлт</button>
+                </div>
+
+                <!-- Таб 1: Кино нэмэх хүсэлт -->
+                <div id="modAddMovieTab" class="admin-tab-content">
+                    <div class="admin-grid-layout" style="grid-template-columns:1fr;">
+                        <div class="admin-card-box">
+                            <h3 style="margin-bottom:15px;">Шинэ кино / Вэбтун нэмэх хүсэлт илгээх</h3>
+                            <div class="form-group-row">
+                                <div class="form-group"><label>Бүтээлийн нэр</label><input type="text" id="modReqTitle" placeholder="Жишээ: Тэнгэрийн илд"></div>
+                                <div class="form-group"><label>Давтагдахгүй код (Англи үсгээр)</label><input type="text" id="modReqCode" placeholder="Жишээ: T-ILD"></div>
+                            </div>
+                            <div class="form-group"><label>Тайлбар</label><textarea id="modReqDesc" rows="3" placeholder="Энэхүү бүтээлийн тухай товч тайлбар..."></textarea></div>
+                            <div class="form-group-row">
+                                <div class="form-group"><label>Төрөл</label><select id="modReqCategory"><option value="web">Вэбтун / Комик</option><option value="drama">Цуврал кино</option></select></div>
+                                <div class="form-group"><label>Статус</label><select id="modReqStatus"><option value="Үргэлжилж байгаа">Үргэлжилж байгаа</option><option value="Дууссан">Дууссан</option></select></div>
+                            </div>
+                            <div class="form-group"><label>Үзэх үнэ (0 бол үнэгүй)</label><input type="number" id="modReqPrice" value="0"></div>
+                            <div class="form-group">
+                                <label>Cover зураг (заавал биш)</label>
+                                <div class="file-upload-area">
+                                    <div class="file-upload-btns">
+                                        <button type="button" class="btn-upload-file" onclick="document.getElementById('modCoverFileInput').click()">
+                                            <i class="fas fa-image"></i> Галерейгаас сонгох
+                                        </button>
+                                    </div>
+                                    <input type="file" id="modCoverFileInput" accept="image/*" onchange="handleModCoverSelect(event)" style="display:none;">
+                                    <span id="modCoverStatus" style="font-size:11px;color:var(--text-muted);display:block;margin-top:5px;">Зураг сонгоогүй байна.</span>
+                                    <div id="modCoverPreviewBox" style="margin-top:10px;display:none;">
+                                        <img id="modCoverPreviewImg" src="" style="width:100px;height:140px;object-fit:cover;border-radius:8px;border:2px solid var(--vip-color);">
+                                        <span style="display:block;font-size:11px;color:#10b981;margin-top:4px;"><i class="fas fa-check"></i> Cover сонгогдлоо</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <button class="btn-admin-submit" onclick="submitModRequest()"><i class="fas fa-paper-plane"></i> Админд хүсэлт илгээх</button>
                         </div>
-                        <div class="form-group"><label>Тайлбар</label><textarea id="modReqDesc" rows="3" placeholder="Энэхүү бүтээлийн тухай товч тайлбар..."></textarea></div>
-                        <div class="form-group-row">
-                            <div class="form-group"><label>Төрөл</label><select id="modReqCategory"><option value="web">Вэбтун / Комик</option><option value="drama">Цуврал кино</option></select></div>
-                            <div class="form-group"><label>Статус</label><select id="modReqStatus"><option value="Үргэлжилж байгаа">Үргэлжилж байгаа</option><option value="Дууссан">Дууссан</option></select></div>
+                    </div>
+                </div>
+
+                <!-- Таб 2: Анги нэмэх хүсэлт -->
+                <div id="modAddEpTab" class="admin-tab-content hidden">
+                    <div class="admin-grid-layout" style="grid-template-columns:1fr;">
+                        <div class="admin-card-box">
+                            <h3 style="margin-bottom:5px;">Анги нэмэх хүсэлт илгээх</h3>
+                            <p style="font-size:12px;color:var(--text-muted);margin-bottom:15px;">Анги нэмэх хүсэлтийг админ зөвшөөрсний дараа кинонд нэмэгдэнэ.</p>
+
+                            <div class="form-group">
+                                <label>Кино сонгох</label>
+                                <select id="modEpMovieSelect" style="width:100%;background:var(--bg-dark);border:1px solid var(--border-color);padding:10px;border-radius:6px;color:#fff;outline:none;">
+                                    <option value="">-- Кино сонгох --</option>
+                                </select>
+                            </div>
+                            <div class="form-group-row">
+                                <div class="form-group"><label>Ангийн дугаар</label><input type="number" id="modEpNumber" placeholder="Жишээ: 3"></div>
+                                <div class="form-group"><label>Ангийн нэр (заавал биш)</label><input type="text" id="modEpTitle" placeholder="Жишээ: Эхлэл"></div>
+                            </div>
+                            <div class="form-group">
+                                <label>Видео файл</label>
+                                <div class="file-upload-area">
+                                    <div class="file-upload-btns">
+                                        <button type="button" class="btn-upload-file" onclick="document.getElementById('modEpVideoFileInput').click()">
+                                            <i class="fas fa-file-video"></i> Галерейгаас видео
+                                        </button>
+                                        <span style="color:var(--text-muted);font-size:12px;">эсвэл</span>
+                                        <button type="button" class="btn-upload-file" style="background:#334155;" onclick="toggleModVideoUrlInput()">
+                                            <i class="fas fa-link"></i> URL/Линк
+                                        </button>
+                                    </div>
+                                    <input type="file" id="modEpVideoFileInput" accept="video/*" onchange="handleModVideoSelect(event)" style="display:none;">
+                                    <input type="text" id="modEpVideoUrl" placeholder="https://... видеоны линк" style="display:none;margin-top:8px;">
+                                    <span id="modEpVideoStatus" style="font-size:11px;color:var(--text-muted);display:block;margin-top:5px;">Файл сонгоогүй байна.</span>
+                                </div>
+                            </div>
+                            <button class="btn-admin-submit" onclick="submitModEpisodeRequest()"><i class="fas fa-paper-plane"></i> Анги нэмэх хүсэлт илгээх</button>
                         </div>
-                        <div class="form-group"><label>Үзэх үнэ (0 бол үнэгүй)</label><input type="number" id="modReqPrice" value="0"></div>
-                        <button class="btn-admin-submit" onclick="submitModRequest()"><i class="fas fa-paper-plane"></i> Админд хүсэлт илгээх</button>
                     </div>
                 </div>
             </section>
@@ -470,48 +556,39 @@
         </div>
     </div>
 
-    <!-- Нууц үг мартсан - OTP системтэй -->
+    <!-- Нууц үг мартсан - Supabase Auth имэйл линк системтэй -->
     <div id="forgotModal" class="modal-overlay">
         <div class="modal-card">
             <button class="btn-close-modal" onclick="closeModal('forgotModal')">×</button>
 
-            <!-- Алхам 1: Имэйл + Утас оруулах -->
+            <!-- Алхам 1: Имэйл оруулах -->
             <div id="forgotStep1">
                 <h3 style="margin-bottom:5px;">Нууц үг сэргээх</h3>
-                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Бүртгэлтэй имэйл болон утасны дугаараа оруулна уу.</p>
+                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Бүртгэлтэй имэйл хаягаа оруулна уу. Нууц үг сэргээх линк илгээх болно.</p>
                 <div class="form-group"><label>Имэйл хаяг</label><input type="email" id="forgotEmail" placeholder="Имэйл хаяг"></div>
-                <div class="form-group"><label>Утасны дугаар</label><input type="text" id="forgotPhone" placeholder="Утасны дугаар"></div>
                 <button class="btn-main" style="width:100%;" onclick="recoverPasswordLogic()">
-                    <i class="fas fa-paper-plane"></i> OTP код илгээх
+                    <i class="fas fa-paper-plane"></i> Сэргээх линк илгээх
                 </button>
-                <p style="font-size:11px;color:var(--text-muted);margin-top:10px;text-align:center;">Gmail хаяг руу таны баталгаажуулах код илгээгдэх болно.</p>
+                <p style="font-size:11px;color:var(--text-muted);margin-top:10px;text-align:center;">Имэйл хаяг руу таны нууц үг сэргээх линк илгээгдэх болно.</p>
             </div>
 
-            <!-- Алхам 2: OTP оруулах -->
+            <!-- Алхам 2: Линк илгээгдсэн мэдэгдэл -->
             <div id="forgotStep2" class="hidden">
-                <h3 style="margin-bottom:5px;color:#10b981;">OTP Код шалгах</h3>
-                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Таны <strong id="otpTargetEmail" style="color:white;"></strong> хаяг руу 6 оронтой код илгээгдлээ.</p>
-                <div class="otp-input-wrapper">
-                    <input type="text" id="otpInput" placeholder="000000" maxlength="6" style="text-align:center;font-size:24px;font-weight:800;letter-spacing:8px;">
-                </div>
-                <div id="otpResendBox" style="text-align:center;margin:10px 0;">
-                    <span id="otpCountdown" style="font-size:12px;color:var(--text-muted);">Код дахин илгээх: <strong id="otpTimer">60</strong> сек</span>
-                    <button id="otpResendBtn" onclick="resendOtp()" style="display:none;background:transparent;color:var(--primary);border:none;cursor:pointer;font-size:13px;text-decoration:underline;">Дахин илгээх</button>
-                </div>
-                <button class="btn-main" style="width:100%;" onclick="verifyOtpLogic()">
-                    <i class="fas fa-check-circle"></i> Код баталгаажуулах
+                <h3 style="margin-bottom:5px;color:#10b981;">Линк илгээгдлээ! ✅</h3>
+                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Таны <strong id="recoveryTargetEmail" style="color:white;"></strong> хаяг руу нууц үг сэргээх линк илгээгдлээ. Имэйлээ шалгаж, линк дээр дарна уу.</p>
+                <button class="btn-main" style="width:100%;" onclick="closeModal('forgotModal')">
+                    <i class="fas fa-check-circle"></i> Ойлгосон
                 </button>
             </div>
 
-            <!-- Алхам 3: Шинэ нууц үг -->
+            <!-- Алхам 3: Шинэ нууц үг (имэйл линкээр буцаж ирэхэд автоматаар нээгдэнэ) -->
             <div id="forgotStep3" class="hidden">
                 <h3 style="margin-bottom:5px;color:#10b981;">Шинэ нууц үг оруулна уу</h3>
-                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">OTP баталгаажлаа. Шинэ нууц үгээ тохируулна уу.</p>
-                <input type="hidden" id="targetUserId">
+                <p style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Имэйл линк баталгаажлаа. Шинэ нууцүгээ тохируулна уу.</p>
                 <div class="form-group">
                     <label>Шинэ нууц үг</label>
                     <div style="position:relative;">
-                        <input type="password" id="newPassInput" placeholder="Шинэ нууц үг (4+ тэмдэгт)" style="width:100%;padding-right:40px;">
+                        <input type="password" id="newPassInput" placeholder="Шинэ нууц үг (6+ тэмдэгт)" style="width:100%;padding-right:40px;">
                         <i class="fas fa-eye" id="newPassIcon" onclick="togglePasswordVisibility('newPassInput','newPassIcon')" style="position:absolute;right:12px;top:12px;cursor:pointer;color:#64748b;"></i>
                     </div>
                 </div>
@@ -522,6 +599,7 @@
         </div>
     </div>
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
     <script src="script.js"></script>
 </body>
 </html>
